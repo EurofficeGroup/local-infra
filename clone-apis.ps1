@@ -23,10 +23,11 @@
     MainWindow.xaml.cs), and the compose files use the same paths as build
     contexts. Keep them as written below.
 
-    With -Search it also handles the two repositories of the optional 'search'
-    profile (ops-local.bat search-on): ../search (the search API) and
-    ../integrations (the indexer Noodles.SearchEs). Without -Search they are
-    neither cloned nor pulled, so a plain setup does not need them.
+    ../integrations is always handled: noodles-fakeaccounting (Noodles.FakeAccounting)
+    is built from it, and the optional 'search' profile builds noodles-searches
+    from it too. With -Search it also handles ../search (the search API) of
+    that profile (ops-local.bat search-on); without -Search it is neither
+    cloned nor pulled.
 
     Clones use core.longpaths=true: eurofficegroup.integrations has deep paths
     that pass 260 characters once the workspace folder is itself long, and the
@@ -42,7 +43,7 @@
     .\clone-apis.ps1 -NoPull      # only clone what is missing
 
 .EXAMPLE
-    .\clone-apis.ps1 -Search     # also ../search and ../integrations
+    .\clone-apis.ps1 -Search     # also ../search
 
 .EXAMPLE
     .\clone-apis.ps1 -WhatIf
@@ -78,11 +79,11 @@ $Repos = [ordered] @{
     'api.product'       = 'eurofficegroup.api.product'
     'api.audience'      = 'eurofficegroup.api.audience'
     'api.payments'      = 'eurofficegroup.api.payments'
+    'integrations'      = 'eurofficegroup.integrations'        # noodles-fakeaccounting, noodles-searches
 }
 
 if ($Search) {
     $Repos['search']       = 'eurofficegroup.search'         # search-api
-    $Repos['integrations'] = 'eurofficegroup.integrations'   # noodles-searches
 }
 
 $warnings = @()
@@ -146,5 +147,6 @@ if ($warnings) {
 Write-Host ''
 Write-Host 'Next (setup-local.bat does these for you):'
 Write-Host '  1. docker compose -f docker-compose.noodles.yml build noodles-build'
-Write-Host '  2. docker compose -f docker-compose.api.yml build'
-Write-Host '  3. docker compose -f docker-compose.api.yml up -d'
+Write-Host '  2. docker compose -f docker-compose.noodles.yml build noodles-fakeaccounting'
+Write-Host '  3. docker compose -f docker-compose.api.yml build'
+Write-Host '  4. docker compose -f docker-compose.api.yml up -d'

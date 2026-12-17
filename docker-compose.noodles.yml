@@ -491,3 +491,24 @@ services:
     mem_limit: ${NOODLES_SEARCHES_MEM}
     mem_reservation: ${NOODLES_MEM_RES}
     cpus: ${NOODLES_CPUS}
+
+  noodles-fakeaccounting:
+    container_name: noodles-fakeaccounting
+    hostname: ${LOCAL_HOSTNAME}
+    image: ${NOODLES_FAKEACCOUNTING_IMAGE}
+    build:
+      context: ../integrations
+      dockerfile: ../local-infra/docker/integrations.Dockerfile
+      args:
+        SERVICES: Noodles.FakeAccounting
+    restart: unless-stopped
+    environment:
+      NOODLES_SERVICE: Noodles.FakeAccounting
+      ServiceName: noodles.fakeaccounting
+      DealerGroup: ${INFRA_DEALER_GROUP}
+      Environment: ${INFRA_ENVIRONMENT}
+      ConfigurationUrl: ${CONFIGURATION_URL}
+    networks: [hostnet]
+    mem_limit: ${NOODLES_MEM}
+    mem_reservation: ${NOODLES_MEM_RES}
+    cpus: ${NOODLES_CPUS}

@@ -264,11 +264,12 @@ if "%SKIP_BUILD%"=="1" (
     goto fail
   )
   %DC_NOODLES% build noodles-build
+  if not errorlevel 1 %DC_NOODLES% build noodles-fakeaccounting
   if not errorlevel 1 %DC_API% build
   if errorlevel 1 (
-    set "ERR_MSG=[5/8] Image build failed: noodles-build / config-api / APIs - the build error is printed above."
+    set "ERR_MSG=[5/8] Image build failed: noodles-build / noodles-fakeaccounting / config-api / APIs - the build error is printed above."
     set "ERR_HINT='Unable to load the service index' / 401 / timeout = VPN is off or no access to build.euroffice.co.uk NuGet."
-    set "ERR_HINT2=Compile errors = a sibling repo noodles / api.* is on a broken branch."
+    set "ERR_HINT2=Compile errors = a sibling repo noodles / integrations / api.* is on a broken branch."
     goto fail
   )
 )

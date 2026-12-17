@@ -10,7 +10,7 @@ The stack is three compose projects, so Docker Desktop shows three groups:
 |---|---|---|
 | `power` | `docker-compose.yml` | mssql, rabbit, redis, mailpit; elastic, kibana with `--profile search` |
 | `api-power` | `docker-compose.api.yml` | config-api, api-tax, api-pricing, api-product, api-payments, api-audience; search-api with `--profile search` |
-| `noodles` | `docker-compose.noodles.yml` | the sixteen `noodles-*` (`noodles-build` with `--profile build`); noodles-searches with `--profile search` |
+| `noodles` | `docker-compose.noodles.yml` | the sixteen `noodles-*` from the noodles repo and `noodles-fakeaccounting` from integrations (`noodles-build` with `--profile build`); noodles-searches with `--profile search` |
 
 They share the external network `hostnet`, created by `power`, so start `power` first. `depends_on` cannot cross projects; `setup-local.bat` waits for mssql/rabbit and config-api itself.
 
@@ -67,7 +67,8 @@ Repos are **siblings** under one workspace root (e.g. `C:\workspace`), not neste
 | `power` | Portal / FrontEnd / Static / Support — on the host |
 | `events`, `common`, `database` | Contracts / shared / migrations |
 | `webconfigpicker` | Switches Web.config (local / test / prod) |
-| `search`, `integrations` | Only for the `search` profile: the search API (`eurofficegroup.search`) and the indexer `Noodles.SearchEs` (`eurofficegroup.integrations`). Cloned by `ops-local.bat search-on` / `clone-apis.ps1 -Search` |
+| `integrations` | `eurofficegroup.integrations`: `noodles-fakeaccounting` (`Noodles.FakeAccounting`) and, for the `search` profile, the indexer `Noodles.SearchEs`. Cloned by `clone-apis.ps1` |
+| `search` | Only for the `search` profile: the search API (`eurofficegroup.search`). Cloned by `ops-local.bat search-on` / `clone-apis.ps1 -Search` |
 
 Runtime config for DB-driven keys is **not** read from `appsettings.json` — it comes from `dbo.cfg_Configurations` in the support-centre database, fetched at startup via the Configuration API.
 
@@ -83,7 +84,7 @@ Runtime config for DB-driven keys is **not** read from `appsettings.json` — it
 | `sql/test4/02-restore-local.sql` | After `.bak` files are in `sql/backup` | Restores under original database names |
 | `sql/init/20-docker-overrides.sql` | After restore, **against support-centre** | Repoints config at containers + `EnableInstallers` / `Environment=local` |
 | `reset-scheduled-tasks.ps1` | After overrides + noodles | Clears stale NSB reply addresses, recreates noodles |
-| `clone-apis.ps1` | Step 5 of `setup-local.bat` | Clones `noodles`, `api.configuration` and the five API repos if missing; `git pull --ff-only` on clean ones, never touches local changes (`-NoPull` / `--skip-pull` to skip). `-Search` adds `search` and `integrations` |
+| `clone-apis.ps1` | Step 5 of `setup-local.bat` | Clones `noodles`, `api.configuration`, the five API repos and `integrations` if missing; `git pull --ff-only` on clean ones, never touches local changes (`-NoPull` / `--skip-pull` to skip). `-Search` adds `search` |
 | `power-local-setup.ps1` | After WebConfigPicker, or whenever the Power `web.config`s were reset (elevated) | Sets `ConfigurationUrl`, `ForceIntegratedSecurity=false`, local API URLs, local Redis/RabbitMQ, and `Environment` / `DealerGroup` / `DealerId` from `.env`. Also `ops-local.bat power` |
 | `sql/init/40-search-local.sql` / `41-search-remote.sql` | Through `search-local.ps1` only | Switch the search configuration (`SearchApiServiceUrl`, Elasticsearch connection strings, synonym transport) to the local containers and back |
 | `search-local.ps1` | `ops-local.bat search-*`, `setup-local.bat` (step 7b, unless `--skip-search`) | Local search stack on / off / rebuild / status, in the safe order; `On` also starts the product index rebuild unless `-SkipIndex` - see [Local search](#local-search-elasticsearch) |
@@ -204,10 +205,13 @@ and `SiteContentCdnUrl` / `Content.StaticContentUrl` = `//cdn` (the local Static
 
 ```bash
 docker compose -f docker-compose.noodles.yml build noodles-build
+docker compose -f docker-compose.noodles.yml build noodles-fakeaccounting
 docker compose -f docker-compose.api.yml build config-api
 ```
 
 All sixteen noodles services share one image `infra/noodles:local`. Without `noodles-build`, a cold `up` would fan out into sixteen identical builds.
+
+`noodles-fakeaccounting` has its own image `infra/noodles-fakeaccounting:local`, built from `../integrations` (`Noodles.FakeAccounting`). The restored configuration has `Accounting.Integration` = `fake` (`cfg_Configurations`), so noodles-sales sends every Order's `CreateSalesOrderDocumentRequestMessage` to the `noodles.fakeaccounting` queue. Without this service an Order never gets past the accounting step: the sales Order saga never sends `CompleteSalesOrderMessage`, the Order's reward points stay Pending, and the Customer's balance ("You currently have N Reward points") never grows.
 
 ### 6. Config API + Noodles (groups `api-power`, `noodles`)
 
@@ -309,7 +313,7 @@ Do **not** hand-edit `Web.config` for day-to-day env switches — use WebConfigP
 | `docker compose --profile search up -d` | + Elasticsearch + Kibana (group `power`) only - for the whole search stack use `ops-local.bat search-on` |
 | `docker compose -f docker-compose.api.yml up -d config-api` | Group `api-power`: config-api only |
 | `docker compose -f docker-compose.api.yml up -d` | config-api + satellite APIs |
-| `docker compose -f docker-compose.noodles.yml up -d` | Group `noodles`: all 16 |
+| `docker compose -f docker-compose.noodles.yml up -d` | Group `noodles`: all 17, `noodles-fakeaccounting` included |
 | `docker compose -f docker-compose.noodles.yml up -d noodles-sales` | One Noodles service |
 | `docker compose -f <file> down` | Stop one group (stop `power` last - it owns `hostnet`) |
 | `setup-local.bat --wipe` | Wipe all three groups + volumes (queues, Redis, DB) |
@@ -529,6 +533,7 @@ Typical loop after the stack is healthy:
 |---|---|
 | Any Noodles service source, or a shared library (`Noodles.Domain`, `Noodles.Configuration`, …) | `ops-local.bat noodles-rebuild` |
 | One Noodles service only (faster) | `ops-local.bat noodles-rebuild sales` (or `actions`, `email`, …) |
+| `Noodles.FakeAccounting` in `../integrations` | `ops-local.bat noodles-rebuild fakeaccounting` |
 | Need a container bounce, same image | `ops-local.bat noodles-restart` |
 | `api.configuration` source | `ops-local.bat config-rebuild` |
 | Satellite APIs (pricing, tax, …) | `ops-local.bat apis-rebuild` |

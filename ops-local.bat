@@ -10,9 +10,11 @@ rem  Usage:
 rem    ops-local.bat <action> [service]
 rem
 rem  Actions:
-rem    noodles-rebuild [name]  Rebuild infra/noodles:local, recreate noodles
+rem    noodles-rebuild [name]  Rebuild infra/noodles:local and infra/noodles-fakeaccounting:local,
+rem                            recreate noodles
 rem                            Optional name: sales -> rebuild only Noodles.Sales on top of
 rem                            the image, recreate noodles-sales only
+rem                            fakeaccounting -> rebuild it from ../integrations, recreate it
 rem    noodles-restart [name]  Recreate noodles containers (no rebuild)
 rem    config-rebuild          Rebuild and recreate config-api
 rem    config-restart          Recreate config-api only
@@ -132,6 +134,12 @@ if errorlevel 1 (
   call :fail_pause
   exit /b 1
 )
+%DC_NOODLES% build noodles-fakeaccounting
+if errorlevel 1 (
+  echo ERROR: noodles-fakeaccounting build failed.
+  call :fail_pause
+  exit /b 1
+)
 call :recreate_noodles
 if errorlevel 1 (
   call :fail_pause
@@ -140,6 +148,7 @@ if errorlevel 1 (
 goto success
 
 :act_noodles_rebuild_one
+if /i "%SVC_ARG%"=="fakeaccounting" goto act_fakeaccounting_rebuild
 call :read_noodles_project "%SVC_ARG%"
 if errorlevel 1 (
   call :fail_pause
@@ -149,6 +158,21 @@ echo Rebuilding only %NOODLES_PROJECT% on top of the noodles image VPN / NuGet m
 %DC_NOODLES% build --build-arg SERVICE=%NOODLES_PROJECT% noodles-build-one
 if errorlevel 1 (
   echo ERROR: noodles-build-one failed. If the noodles image does not exist yet, run ops-local.bat noodles-rebuild first.
+  call :fail_pause
+  exit /b 1
+)
+call :recreate_one_noodles "%SVC_ARG%"
+if errorlevel 1 (
+  call :fail_pause
+  exit /b 1
+)
+goto success
+
+:act_fakeaccounting_rebuild
+echo Rebuilding noodles-fakeaccounting from ../integrations VPN / NuGet may be required ...
+%DC_NOODLES% build noodles-fakeaccounting
+if errorlevel 1 (
+  echo ERROR: noodles-fakeaccounting build failed.
   call :fail_pause
   exit /b 1
 )
@@ -393,6 +417,7 @@ echo Actions:
 echo   noodles-rebuild [name]   Rebuild noodles image + recreate containers
 echo                            With a name only that service is rebuilt and recreated
 echo                            Example: ops-local.bat noodles-rebuild sales
+echo                            fakeaccounting is built from ../integrations
 echo   noodles-restart [name]   Recreate noodles only no rebuild
 echo   config-rebuild           Rebuild + recreate config-api
 echo   config-restart           Recreate config-api
