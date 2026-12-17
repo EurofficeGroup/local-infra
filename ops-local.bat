@@ -10,8 +10,11 @@ rem  Usage:
 rem    ops-local.bat <action> [service]
 rem
 rem  Actions:
-rem    noodles-rebuild [name]  Rebuild infra/noodles:local, recreate noodles
-rem                            Optional name: sales -> noodles-sales only
+rem    noodles-rebuild [name]  Rebuild infra/noodles:local and infra/noodles-fakeaccounting:local,
+rem                            recreate noodles
+rem                            Optional name: sales -> rebuild only Noodles.Sales on top of
+rem                            the image, recreate noodles-sales only
+rem                            fakeaccounting -> rebuild it from ../integrations, recreate it
 rem    noodles-restart [name]  Recreate noodles containers (no rebuild)
 rem    config-rebuild          Rebuild and recreate config-api
 rem    config-restart          Recreate config-api only
@@ -21,6 +24,13 @@ rem    overrides               Re-run 20-docker-overrides.sql on support-centre
 rem    rename-refs             Re-run 30-rename-db-references.sql
 rem    reset-tasks             Clear stale scheduled tasks + recreate noodles
 rem    core-restart            Restart mssql rabbit redis mailpit
+rem    search-on               Local search stack: elastic + search-api + noodles-searches,
+rem                            configuration switched to them, product index rebuild started
+rem                            (search-local.ps1 -Mode On); search-on skip-index = no rebuild
+rem    search-off              Back to TEST4 search; stops the search containers
+rem    search-rebuild          search-on, rebuilding the search-api / noodles-searches images
+rem    search-status           Search containers, configuration values and indices
+rem    search-reset            Unstick the indexer: empty its queue, clear its saga state
 rem    power                   Re-apply local settings to the Power web.configs
 rem                            power-local-setup.ps1 - needs Administrator
 rem    help                    Show this list
@@ -102,6 +112,12 @@ if /i "%ACTION%"=="overrides"       goto act_overrides
 if /i "%ACTION%"=="rename-refs"     goto act_rename_refs
 if /i "%ACTION%"=="reset-tasks"     goto act_reset_tasks
 if /i "%ACTION%"=="core-restart"    goto act_core_restart
+if /i "%ACTION%"=="search-on"       goto act_search
+if /i "%ACTION%"=="search-off"      goto act_search
+if /i "%ACTION%"=="search-rebuild"  goto act_search
+if /i "%ACTION%"=="search-status"   goto act_search
+if /i "%ACTION%"=="search-reset"    goto act_search
+if /i "%ACTION%"=="db-migrate"      goto act_db_migrate
 
 echo Unknown action: %ACTION%
 echo.
@@ -110,6 +126,7 @@ goto show_help
 rem ---------- actions ----------
 
 :act_noodles_rebuild
+if not "%SVC_ARG%"=="" goto act_noodles_rebuild_one
 echo Rebuilding noodles image VPN / NuGet may be required ...
 %DC_NOODLES% build noodles-build
 if errorlevel 1 (
@@ -117,7 +134,49 @@ if errorlevel 1 (
   call :fail_pause
   exit /b 1
 )
+%DC_NOODLES% build noodles-fakeaccounting
+if errorlevel 1 (
+  echo ERROR: noodles-fakeaccounting build failed.
+  call :fail_pause
+  exit /b 1
+)
 call :recreate_noodles
+if errorlevel 1 (
+  call :fail_pause
+  exit /b 1
+)
+goto success
+
+:act_noodles_rebuild_one
+if /i "%SVC_ARG%"=="fakeaccounting" goto act_fakeaccounting_rebuild
+call :read_noodles_project "%SVC_ARG%"
+if errorlevel 1 (
+  call :fail_pause
+  exit /b 1
+)
+echo Rebuilding only %NOODLES_PROJECT% on top of the noodles image VPN / NuGet may be required ...
+%DC_NOODLES% build --build-arg SERVICE=%NOODLES_PROJECT% noodles-build-one
+if errorlevel 1 (
+  echo ERROR: noodles-build-one failed. If the noodles image does not exist yet, run ops-local.bat noodles-rebuild first.
+  call :fail_pause
+  exit /b 1
+)
+call :recreate_one_noodles "%SVC_ARG%"
+if errorlevel 1 (
+  call :fail_pause
+  exit /b 1
+)
+goto success
+
+:act_fakeaccounting_rebuild
+echo Rebuilding noodles-fakeaccounting from ../integrations VPN / NuGet may be required ...
+%DC_NOODLES% build noodles-fakeaccounting
+if errorlevel 1 (
+  echo ERROR: noodles-fakeaccounting build failed.
+  call :fail_pause
+  exit /b 1
+)
+call :recreate_one_noodles "%SVC_ARG%"
 if errorlevel 1 (
   call :fail_pause
   exit /b 1
@@ -221,6 +280,46 @@ if errorlevel 1 (
 )
 goto success
 
+:act_search
+rem The order matters (database before indexer, config-api after the database),
+rem so all four live in one script instead of being spread over labels here.
+set "SEARCH_MODE=Status"
+if /i "%ACTION%"=="search-on"      set "SEARCH_MODE=On"
+if /i "%ACTION%"=="search-off"     set "SEARCH_MODE=Off"
+if /i "%ACTION%"=="search-rebuild" set "SEARCH_MODE=Rebuild"
+if /i "%ACTION%"=="search-reset"   set "SEARCH_MODE=Reset"
+set "SEARCH_ARGS="
+if /i "%SVC_ARG%"=="skip-index" set "SEARCH_ARGS=-SkipIndex"
+if not "%SVC_ARG%"=="" if not defined SEARCH_ARGS (
+  echo ERROR: unknown option '%SVC_ARG%' - use: ops-local.bat search-on^|search-rebuild [skip-index]
+  call :fail_pause
+  exit /b 1
+)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0search-local.ps1" -Mode %SEARCH_MODE% %SEARCH_ARGS%
+if errorlevel 1 (
+  echo ERROR: search-local.ps1 -Mode %SEARCH_MODE% failed - the reason is printed above.
+  call :fail_pause
+  exit /b 1
+)
+goto success
+
+:act_db_migrate
+set "MIGRATE_ARGS="
+if /i "%SVC_ARG%"=="preview" set "MIGRATE_ARGS=-Preview"
+if /i "%SVC_ARG%"=="restart" set "MIGRATE_ARGS=-Restart"
+if not "%SVC_ARG%"=="" if not defined MIGRATE_ARGS (
+  echo ERROR: unknown option '%SVC_ARG%' - use: ops-local.bat db-migrate [preview^|restart]
+  call :fail_pause
+  exit /b 1
+)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0migrate-local.ps1" %MIGRATE_ARGS%
+if errorlevel 1 (
+  echo ERROR: migrate-local.ps1 failed - the reason is printed above.
+  call :fail_pause
+  exit /b 1
+)
+goto success
+
 :act_power
 echo.
 echo === local-infra ops: power ===
@@ -251,6 +350,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
 exit /b %ERRORLEVEL%
 
+:read_noodles_project
+set "NOODLES_PROJECT="
+for /f "usebackq delims=" %%P in (`powershell -NoProfile -Command "$s = (docker compose -f docker-compose.noodles.yml config --format json | ConvertFrom-Json).services.'noodles-%~1'; if ($s) { $s.environment.NOODLES_SERVICE }"`) do set "NOODLES_PROJECT=%%P"
+if not defined NOODLES_PROJECT (
+  echo ERROR: noodles-%~1 is not a noodles service in docker-compose.noodles.yml.
+  exit /b 1
+)
+exit /b 0
+
 :recreate_one_noodles
 set "ONE=noodles-%~1"
 echo Recreating %ONE% ...
@@ -262,17 +370,21 @@ rem Pipes a SQL script into sqlcmd in the mssql container, substituting the
 rem database switch from .env into its DECLARE lines first:
 rem   @SourcePrefix <- INFRA_BACKUP_PREFIX   @TargetPrefix <- INFRA_DB_PREFIX
 rem   @DealerCode   <- INFRA_DEALER_CODE     @WhatIf 1 -> 0 when arg 3 is apply
+rem   @HostFileRoot <- this folder's files\ (Windows path for Power, 20-docker-overrides.sql)
 rem   arg 1 = script path on the host, arg 2 = database ("" = master)
+set "INFRA_HOST_FILE_ROOT=%~dp0files\"
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$ErrorActionPreference='Stop';" ^
   "$db = '%~2'; $dbArgs = @(); if ($db) { $dbArgs = @('-d', $db) };" ^
   "$set = { param($line, $name, $value) $line -replace ('^(DECLARE @' + $name + '\s.*?=\s*)N''[^'']*'''), ('${1}N''' + $value + '''') };" ^
+  "$q = [string][char]39; $hostFileRoot = $env:INFRA_HOST_FILE_ROOT.Replace($q, $q + $q);" ^
   "Get-Content -LiteralPath '%~1' | ForEach-Object {" ^
   "  $l = $_;" ^
   "  if ('%~3' -eq 'apply') { $l = $l -replace 'DECLARE @WhatIf\s+BIT = 1','DECLARE @WhatIf    BIT = 0' };" ^
   "  $l = & $set $l 'SourcePrefix' $env:INFRA_BACKUP_PREFIX;" ^
   "  $l = & $set $l 'TargetPrefix' $env:INFRA_DB_PREFIX;" ^
-  "  & $set $l 'DealerCode' $env:INFRA_DEALER_CODE" ^
+  "  $l = & $set $l 'DealerCode' $env:INFRA_DEALER_CODE;" ^
+  "  & $set $l 'HostFileRoot' $hostFileRoot" ^
   "} | docker exec -i mssql %SQLCMD% -S localhost -U sa -P $env:MSSQL_SA_PASSWORD -C @dbArgs;" ^
   "exit $LASTEXITCODE"
 exit /b %ERRORLEVEL%
@@ -303,7 +415,9 @@ echo Usage:  ops-local.bat ^<action^> [service]
 echo.
 echo Actions:
 echo   noodles-rebuild [name]   Rebuild noodles image + recreate containers
+echo                            With a name only that service is rebuilt and recreated
 echo                            Example: ops-local.bat noodles-rebuild sales
+echo                            fakeaccounting is built from ../integrations
 echo   noodles-restart [name]   Recreate noodles only no rebuild
 echo   config-rebuild           Rebuild + recreate config-api
 echo   config-restart           Recreate config-api
@@ -313,6 +427,16 @@ echo   overrides                Re-run 20-docker-overrides.sql
 echo   rename-refs              Re-run 30-rename-db-references.sql
 echo   reset-tasks              reset-scheduled-tasks.ps1
 echo   core-restart             Restart mssql rabbit redis mailpit
+echo   search-on [skip-index]   Local Elasticsearch + search API + indexer; config switched to them;
+echo                            starts a product index rebuild unless skip-index
+echo   search-off               Back to TEST4 search, search containers stopped
+echo   search-rebuild [skip-index] search-on with a rebuild of the search-api / noodles-searches images
+echo   search-status            Search containers, configuration and indices
+echo   search-reset             Unstick the indexer after an aborted rebuild or a restore
+echo   db-migrate [preview^|restart]
+echo                            Build ../database, apply pending migrations to the local databases
+echo                            preview: show only, write nothing
+echo                            restart: then recreate config-api + noodles, recycle IIS app pools
 echo   power                    Re-apply local settings to Power web.configs - elevated
 echo   help                     This list
 echo.

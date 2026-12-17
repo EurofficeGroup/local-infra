@@ -23,8 +23,15 @@
     MainWindow.xaml.cs), and the compose files use the same paths as build
     contexts. Keep them as written below.
 
-    Elasticsearch's API is deliberately absent: the index is too large to host
-    locally, so SearchApiServiceUrl stays pointed at TEST4.
+    ../integrations is always handled: noodles-fakeaccounting (Noodles.FakeAccounting)
+    is built from it, and the optional 'search' profile builds noodles-searches
+    from it too. With -Search it also handles ../search (the search API) of
+    that profile (ops-local.bat search-on); without -Search it is neither
+    cloned nor pulled.
+
+    Clones use core.longpaths=true: eurofficegroup.integrations has deep paths
+    that pass 260 characters once the workspace folder is itself long, and the
+    checkout then comes out incomplete on Windows.
 
     No credentials are set up here. If git asks for a password, sign in to
     GitHub for the EurofficeGroup org first - these are private repositories.
@@ -36,6 +43,9 @@
     .\clone-apis.ps1 -NoPull      # only clone what is missing
 
 .EXAMPLE
+    .\clone-apis.ps1 -Search     # also ../search
+
+.EXAMPLE
     .\clone-apis.ps1 -WhatIf
 #>
 
@@ -45,7 +55,10 @@ param(
     [string] $Workspace,
 
     # Clone missing repositories only; do not pull existing ones.
-    [switch] $NoPull
+    [switch] $NoPull,
+
+    # Also the repositories of the 'search' profile.
+    [switch] $Search
 )
 
 $ErrorActionPreference = 'Stop'
@@ -66,6 +79,11 @@ $Repos = [ordered] @{
     'api.product'       = 'eurofficegroup.api.product'
     'api.audience'      = 'eurofficegroup.api.audience'
     'api.payments'      = 'eurofficegroup.api.payments'
+    'integrations'      = 'eurofficegroup.integrations'        # noodles-fakeaccounting, noodles-searches
+}
+
+if ($Search) {
+    $Repos['search']       = 'eurofficegroup.search'         # search-api
 }
 
 $warnings = @()
@@ -79,7 +97,7 @@ foreach ($folder in $Repos.Keys) {
         if ($PSCmdlet.ShouldProcess($target, "git clone $url")) {
             Write-Host ''
             Write-Host "$folder  <-  $repo  (clone)"
-            git clone $url $target
+            git clone -c core.longpaths=true $url $target
             if ($LASTEXITCODE -ne 0) {
                 throw "Clone of $repo failed. Check GitHub access and the repository name - the org renames these occasionally."
             }
@@ -129,5 +147,6 @@ if ($warnings) {
 Write-Host ''
 Write-Host 'Next (setup-local.bat does these for you):'
 Write-Host '  1. docker compose -f docker-compose.noodles.yml build noodles-build'
-Write-Host '  2. docker compose -f docker-compose.api.yml build'
-Write-Host '  3. docker compose -f docker-compose.api.yml up -d'
+Write-Host '  2. docker compose -f docker-compose.noodles.yml build noodles-fakeaccounting'
+Write-Host '  3. docker compose -f docker-compose.api.yml build'
+Write-Host '  4. docker compose -f docker-compose.api.yml up -d'
